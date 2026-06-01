@@ -2,26 +2,29 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import threading
 import instaloader
-import time
 import os
+import re
+
+
+def extract_shortcode(url):
+    match = re.search(r"instagram\.com/(?:p|reel|tv)/([A-Za-z0-9_-]+)", url)
+    return match.group(1) if match else None
 
 
 class InstagramDownloaderApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Instagram Downloader")
-        self.root.geometry("480x520")
+        self.root.geometry("480x380")
         self.root.resizable(False, False)
         self.root.configure(bg="#1a1a2e")
 
-        self.L = None
         self.save_dir = os.path.expanduser("~/Downloads")
         self.running = False
 
         self._build_ui()
 
     def _build_ui(self):
-        # Title
         tk.Label(
             self.root, text="Instagram Downloader",
             bg="#1a1a2e", fg="#e94560",
@@ -29,7 +32,7 @@ class InstagramDownloaderApp:
         ).pack(pady=(30, 4))
 
         tk.Label(
-            self.root, text="Download your posts & stories in full resolution",
+            self.root, text="Paste a post or reel link to download in full resolution",
             bg="#1a1a2e", fg="#888",
             font=("Helvetica Neue", 11)
         ).pack(pady=(0, 20))
@@ -37,27 +40,16 @@ class InstagramDownloaderApp:
         frame = tk.Frame(self.root, bg="#16213e", padx=24, pady=24)
         frame.pack(fill="x", padx=30)
 
-        def field(label, show=None):
-            tk.Label(frame, text=label, bg="#16213e", fg="#ccc",
-                     font=("Helvetica Neue", 11)).pack(anchor="w", pady=(8, 2))
-            e = tk.Entry(frame, bg="#0f3460", fg="white", insertbackground="white",
-                         relief="flat", font=("Helvetica Neue", 12), show=show)
-            e.pack(fill="x", ipady=6)
-            return e
+        tk.Label(frame, text="Post / Reel URL", bg="#16213e", fg="#ccc",
+                 font=("Helvetica Neue", 11)).pack(anchor="w", pady=(0, 4))
 
-        self.username_entry = field("Username")
-        self.password_entry = field("Password", show="•")
+        self.url_entry = tk.Entry(frame, bg="#0f3460", fg="white", insertbackground="white",
+                                  relief="flat", font=("Helvetica Neue", 12))
+        self.url_entry.pack(fill="x", ipady=8)
+        self.url_entry.bind("<Return>", lambda e: self._start())
 
-        tk.Label(frame, text="2FA Code (leave blank if not needed)",
-                 bg="#16213e", fg="#ccc",
-                 font=("Helvetica Neue", 11)).pack(anchor="w", pady=(8, 2))
-        self.twofa_entry = tk.Entry(frame, bg="#0f3460", fg="white", insertbackground="white",
-                                    relief="flat", font=("Helvetica Neue", 12))
-        self.twofa_entry.pack(fill="x", ipady=6)
-
-        # Save location
         dir_frame = tk.Frame(frame, bg="#16213e")
-        dir_frame.pack(fill="x", pady=(12, 0))
+        dir_frame.pack(fill="x", pady=(14, 0))
         tk.Label(dir_frame, text="Save to:", bg="#16213e", fg="#ccc",
                  font=("Helvetica Neue", 11)).pack(side="left")
         self.dir_label = tk.Label(dir_frame, text=self.save_dir, bg="#16213e",
@@ -67,27 +59,14 @@ class InstagramDownloaderApp:
                   bg="#e94560", fg="white", relief="flat",
                   font=("Helvetica Neue", 10), padx=8).pack(side="right")
 
-        # Options
-        opt_frame = tk.Frame(self.root, bg="#1a1a2e")
-        opt_frame.pack(pady=12)
-        self.dl_posts = tk.BooleanVar(value=True)
-        self.dl_stories = tk.BooleanVar(value=True)
-        for text, var in [("Posts", self.dl_posts), ("Stories", self.dl_stories)]:
-            tk.Checkbutton(opt_frame, text=text, variable=var,
-                           bg="#1a1a2e", fg="white", selectcolor="#0f3460",
-                           activebackground="#1a1a2e", activeforeground="white",
-                           font=("Helvetica Neue", 12)).pack(side="left", padx=12)
-
-        # Download button
         self.btn = tk.Button(
             self.root, text="Download", command=self._start,
             bg="#e94560", fg="white", relief="flat",
             font=("Helvetica Neue", 14, "bold"),
             padx=20, pady=10, cursor="hand2"
         )
-        self.btn.pack(pady=8)
+        self.btn.pack(pady=20)
 
-        # Progress
         self.progress = ttk.Progressbar(self.root, mode="indeterminate", length=300)
         self.progress.pack(pady=4)
 
@@ -104,17 +83,17 @@ class InstagramDownloaderApp:
     def _start(self):
         if self.running:
             return
-        username = self.username_entry.get().strip()
-        password = self.password_entry.get().strip()
-        if not username or not password:
-            messagebox.showerror("Missing info", "Please enter your username and password.")
+        url = self.url_entry.get().strip()
+        shortcode = extract_shortcode(url)
+        if not shortcode:
+            messagebox.showerror("Invalid URL", "Please paste a valid Instagram post or reel URL.\n\nExample:\nhttps://www.instagram.com/p/ABC123/")
             return
         self.running = True
         self.btn.config(state="disabled")
         self.progress.start(10)
-        threading.Thread(target=self._run, args=(username, password), daemon=True).start()
+        threading.Thread(target=self._run, args=(shortcode,), daemon=True).start()
 
-    def _run(self, username, password):
+    def _run(self, shortcode):
         try:
             L = instaloader.Instaloader(
                 download_videos=True,
@@ -124,45 +103,21 @@ class InstagramDownloaderApp:
                 save_metadata=False,
                 compress_json=False,
                 post_metadata_txt_pattern="",
-                dirname_pattern=os.path.join(self.save_dir, "{profile}"),
+                dirname_pattern=self.save_dir,
             )
 
-            self._set_status("Logging in...")
-            try:
-                L.login(username, password)
-            except instaloader.exceptions.TwoFactorAuthRequiredException:
-                code = self.twofa_entry.get().strip()
-                if not code:
-                    self._set_status("2FA required — enter your code and try again.")
-                    self._reset()
-                    return
-                L.two_factor_login(code)
-            except instaloader.exceptions.BadCredentialsException:
-                self._set_status("Wrong username or password.")
-                self._reset()
-                return
+            self._set_status("Fetching post…")
+            post = instaloader.Post.from_shortcode(L.context, shortcode)
+            self._set_status("Downloading…")
+            L.download_post(post, target=self.save_dir)
 
-            profile = instaloader.Profile.from_username(L.context, username)
+            self._set_status(f"Done! Saved to {self.save_dir}")
+            self.root.after(0, lambda: self.url_entry.delete(0, tk.END))
+            messagebox.showinfo("Done", f"Downloaded!\n\nSaved to:\n{self.save_dir}")
 
-            if self.dl_posts.get():
-                posts = list(profile.get_posts())
-                total = len(posts)
-                for i, post in enumerate(posts, 1):
-                    self._set_status(f"Downloading post {i}/{total}…")
-                    L.download_post(post, target=os.path.join(self.save_dir, f"@{username}"))
-                    time.sleep(1)
-
-            if self.dl_stories.get():
-                self._set_status("Downloading stories…")
-                try:
-                    L.download_stories(userids=[profile.userid],
-                                       filename_target=os.path.join(self.save_dir, f"@{username}_stories"))
-                except Exception:
-                    pass
-
-            self._set_status(f"Done! Saved to {self.save_dir}/@{username}")
-            messagebox.showinfo("Done", f"All downloads complete!\n\nSaved to:\n{self.save_dir}/@{username}")
-
+        except instaloader.exceptions.LoginRequiredException:
+            self._set_status("This post is private or requires login.")
+            messagebox.showerror("Private Post", "This post is private and can't be downloaded without logging in.")
         except Exception as e:
             self._set_status(f"Error: {e}")
             messagebox.showerror("Error", str(e))
